@@ -1,5 +1,6 @@
 const express = require("express");
-const azure = require('azure-storage');
+const { BlobServiceClient, StorageSharedKeyCredential } = require("@azure/storage-blob");
+const { pipeline } = require("stream/promises");
 
 const app = express();
 
@@ -18,63 +19,35 @@ const STORAGE_ACCESS_KEY = process.env.STORAGE_ACCESS_KEY;
 const AZURE_STORAGE_CONTAINER_NAME = "videos";
 
 //
-// Create the Blob service API to communicate with Azure storage.
+// Create the client used to access the videos container in Azure storage.
 //
-function createBlobService() {
-    const blobService = azure.createBlobService(STORAGE_ACCOUNT_NAME, STORAGE_ACCESS_KEY);
-    // Uncomment next line for extra debug logging.
-    //blobService.logger.level = azure.Logger.LogLevels.DEBUG; 
-    return blobService;
-}
+const containerClient = new BlobServiceClient(
+    `https://${STORAGE_ACCOUNT_NAME}.blob.core.windows.net`,
+    new StorageSharedKeyCredential(STORAGE_ACCOUNT_NAME, STORAGE_ACCESS_KEY)
+).getContainerClient(AZURE_STORAGE_CONTAINER_NAME);
 
 //
 // Upload a Node.js stream to Azure storage.
 //
-function uploadStreamToAzure(incomingStream, mimeType, azureFilePath, blobService) {
+async function uploadStreamToAzure(incomingStream, mimeType, azureFilePath) {
     console.log("Uploading stream to Azure storage as " + azureFilePath);
-    return new Promise((resolve, reject) => {
-        const azureStream = blobService.createWriteStreamToBlockBlob(AZURE_STORAGE_CONTAINER_NAME, azureFilePath, 
-            {
-                contentSettings: {
-                    contentType : mimeType,
-                }
-            }
-        );
-        azureStream.on("error", reject);
-        incomingStream.pipe(azureStream)
-            .on("error", reject)
-            .on("end", resolve)
-            .on("finish", resolve)
-            .on("close", resolve);
+    await containerClient.getBlockBlobClient(azureFilePath).uploadStream(incomingStream, undefined, undefined, {
+        blobHTTPHeaders: {
+            blobContentType: mimeType,
+        },
     });
 }
 
 //
-// Stream a video from a Azure storage.
+// Stream a video from Azure storage.
 //
-function streamVideoFromAzure(blobService, videoId, res) {
-    return new Promise((resolve, reject) => {
-        blobService.getBlobProperties(AZURE_STORAGE_CONTAINER_NAME, videoId, (err, properties) => {
-            if (err) {
-                reject(err);
-                return;
-            }
-
-            res.writeHead(200, {
-                "Content-Length": properties.contentLength,
-                "Content-Type": "video/mp4",
-            });
-
-            blobService.getBlobToStream(AZURE_STORAGE_CONTAINER_NAME, videoId, res, err => {
-                if (err) {
-                    reject(err);
-                }
-                else {
-                    resolve();
-                }
-            });
-        });
-    })
+async function streamVideoFromAzure(videoId, res) {
+    const download = await containerClient.getBlobClient(videoId).download();
+    res.writeHead(200, {
+        "Content-Length": download.contentLength,
+        "Content-Type": "video/mp4",
+    });
+    await pipeline(download.readableStreamBody, res);
 }
 
 //
@@ -85,12 +58,13 @@ app.get("/video", (req, res) => {
     const videoId = req.query.id;
     console.log(`Streaming video ${videoId}.`);
     
-    const blobService = createBlobService();
-    streamVideoFromAzure(blobService, videoId, res)
+    streamVideoFromAzure(videoId, res)
         .catch(err => {
             console.error(`Error occurred getting video ${AZURE_STORAGE_CONTAINER_NAME}/${videoId} to stream.`);
             console.error(err && err.stack || err);
-            res.sendStatus(500);
+            if (!res.headersSent) { // Once streaming has started it is too late to send an error status.
+                res.sendStatus(500);
+            }
         });
 });
 
@@ -102,8 +76,7 @@ app.post("/upload", (req, res) => {
     const videoId = req.headers.id;
     const mimeType = req.headers["content-type"];
 
-    const blobService = createBlobService();
-    uploadStreamToAzure(req, mimeType, videoId, blobService)
+    uploadStreamToAzure(req, mimeType, videoId)
         .then(() => {
             res.sendStatus(200);
         })
