@@ -1,5 +1,5 @@
 const express = require("express");
-const mongodb = require("mongodb");
+const crypto = require("crypto");
 const amqp = require('amqplib');
  const http = require("http");
 
@@ -69,7 +69,7 @@ function setupHandlers(app, messageChannel) {
     //
     app.post("/upload", (req, res) => {
         const fileName = req.headers["file-name"];
-        const videoId = new mongodb.ObjectId(); // Create a new unique ID for the video.
+        const videoId = crypto.randomBytes(12).toString("hex"); // Create a new unique ID for the video, in the format of a MongoDB ObjectId.
         const newHeaders = Object.assign({}, req.headers, { id: videoId });
         streamToHttpPost(req, `video-storage`, `/upload`, newHeaders)
             .then(() => {
