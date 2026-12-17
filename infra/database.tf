@@ -27,7 +27,7 @@ resource "kubernetes_deployment" "database" {
 
       spec {
         container {
-          image = "mongo:3.4"
+          image = "mongo:8.0"
           name  = "database"
 
           port {
