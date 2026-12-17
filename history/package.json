@@ -15,7 +15,6 @@
     "amqplib": "^0.10.3",
     "body-parser": "^1.20.2",
     "express": "^4.18.2",
-    "moment": "^2.30.1",
     "mongodb": "^3.3.2",
     "wait-port": "^0.2.6"
   },

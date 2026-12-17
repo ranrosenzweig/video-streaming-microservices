@@ -1,13 +1,38 @@
 const express = require("express");
 const path = require("path");
 const http = require("http");
+const fs = require("fs");
+const handlebars = require("handlebars");
+
+//
+// Renders a Handlebars template. Everything passed to the template is only ever treated as data.
+//
+function renderTemplate(filePath, data, callback) {
+    fs.readFile(filePath, "utf8", (err, template) => {
+        if (err) {
+            callback(err);
+            return;
+        }
+
+        let html;
+        try {
+            html = handlebars.compile(template)(data);
+        }
+        catch (renderErr) {
+            callback(renderErr);
+            return;
+        }
+        callback(null, html);
+    });
+}
 
 //
 // Setup event handlers.
 //
 function setupHandlers(app) {
     app.set("views", path.join(__dirname, "views")); // Set directory that contains templates for views.
-    app.set("view engine", "hbs"); // Use hbs as the view engine for Express.
+    app.engine("hbs", renderTemplate); // Use Handlebars to render .hbs templates.
+    app.set("view engine", "hbs");
     
     app.use(express.static("public"));
 
