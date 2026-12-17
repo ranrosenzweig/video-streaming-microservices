@@ -6,7 +6,7 @@ if (inProduction) {
 }
 
 const express = require('express');
-const Fixtures = require('node-mongodb-fixtures');
+const fs = require('fs');
 const path = require('path');
 const{ MongoClient } = require('mongodb');
 const globby = require("globby");
@@ -27,7 +27,7 @@ console.log("Using DBHOST " + DBHOST);
 // Connect to the database.
 //
 async function connectDatabase() {
-    return await MongoClient.connect(DBHOST, { useNewUrlParser: true });
+    return await MongoClient.connect(DBHOST);
 }
 
 //
@@ -58,32 +58,40 @@ function startServer() {
 }
 
 //
-// Load a fixture to the database.
+// Read a fixture. Each .js or .json file in its directory has the documents for the collection it is named after.
 //
-async function loadFixture (databaseName, fixtureName) {
-    const fixtures = new Fixtures({
-        dir: path.join(fixturesDirectory, fixtureName),
-        mute: false,
-    });
+function readFixture(fixtureName) {
+    const fixtureDirectory = path.resolve(fixturesDirectory, fixtureName);
+    return fs.readdirSync(fixtureDirectory)
+        .filter(fileName => [".js", ".json"].includes(path.extname(fileName)))
+        .map(fileName => ({
+            collectionName: path.parse(fileName).name,
+            documents: require(path.join(fixtureDirectory, fileName)),
+        }));
+}
 
-    await fixtures.connect(DBHOST + "/" + databaseName);
-    await fixtures.unload();
-    await fixtures.load();
-    await fixtures.disconnect();
+//
+// Load a fixture to the database, replacing what is already in its collections.
+//
+async function loadFixture(client, databaseName, fixtureName) {
+    await unloadFixture(client, databaseName, fixtureName);
+
+    const db = client.db(databaseName);
+    for (const { collectionName, documents } of readFixture(fixtureName)) {
+        if (documents.length > 0) {
+            await db.collection(collectionName).insertMany(documents);
+        }
+    }
 }
 
 //
 // Unload a fixture from the database.
 //
-async function unloadFixture(databaseName, fixtureName) {
-    const fixtures = new Fixtures({
-        dir: path.join(fixturesDirectory, fixtureName),
-        mute: false,
-    });
-
-    await fixtures.connect(DBHOST + "/" + databaseName);
-    await fixtures.unload();
-    await fixtures.disconnect();
+async function unloadFixture(client, databaseName, fixtureName) {
+    const db = client.db(databaseName);
+    for (const { collectionName } of readFixture(fixtureName)) {
+        await db.collection(collectionName).deleteMany({});
+    }
 }
 
 //
@@ -137,7 +145,7 @@ async function main() {
             return;
         }
 
-        loadFixture(databaseName, fixtureName)
+        loadFixture(client, databaseName, fixtureName)
             .then(() => {
                 console.log("Loaded database fixture: " + fixtureName + " to database " + databaseName);
                 res.sendStatus(200);
@@ -157,7 +165,7 @@ async function main() {
             return;
         }
 
-        unloadFixture(databaseName, fixtureName)
+        unloadFixture(client, databaseName, fixtureName)
             .then(() => {
                 console.log("Unloaded database fixture: " + fixtureName + " from database " + databaseName);
                 res.sendStatus(200);

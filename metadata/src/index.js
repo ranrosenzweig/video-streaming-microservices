@@ -7,7 +7,7 @@ const bodyParser = require("body-parser");
 // Connect to the database.
 //
 function connectDb(dbHost, dbName) {
-    return mongodb.MongoClient.connect(dbHost, { useUnifiedTopology: true }) 
+    return mongodb.MongoClient.connect(dbHost) 
         .then(client => {
             const db = client.db(dbName);
             return {                // Return an object that represents the database connection.
@@ -63,7 +63,7 @@ function setupHandlers(microservice) {
     // HTTP GET API to retreive details for a particular video.
     //
     microservice.app.get("/video", (req, res) => {
-        const videoId = new mongodb.ObjectID(req.query.id);
+        const videoId = new mongodb.ObjectId(req.query.id);
         return videosCollection.findOne({ _id: videoId }) // Returns a promise so we can await the result in the test.
             .then(video => {
                 if (!video) {
@@ -89,7 +89,7 @@ function setupHandlers(microservice) {
         const parsedMsg = JSON.parse(msg.content.toString()); // Parse the JSON message.
 
         const videoMetadata = {
-            _id: new mongodb.ObjectID(parsedMsg.video.id),
+            _id: new mongodb.ObjectId(parsedMsg.video.id),
             name: parsedMsg.video.name,
         };
         
