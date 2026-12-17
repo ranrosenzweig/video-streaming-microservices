@@ -6,8 +6,8 @@
   "scripts": {
     "start": "node ./src/index.js",
     "start:dev": "nodemon --legacy-watch ./src/index.js",
-    "test": "jest",
-    "test:watch": "jest --watchAll"
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
+    "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watchAll"
   },
   "author": "",
   "license": "ISC",
@@ -19,7 +19,7 @@
   "dependencies": {
     "amqplib": "^0.10.3",
     "express": "^4.17.1",
-    "mongodb": "^3.6.0",
+    "mongodb": "^7.10.1",
     "wait-port": "^0.2.6"
   }
 }
