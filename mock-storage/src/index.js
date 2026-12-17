@@ -29,6 +29,7 @@ app.post("/upload", (req, res) => {
         .on("error", err => {
             console.error("Upload failed.");
             console.error(err && err.stack || err);
+            res.sendStatus(500);
         })
         .on("finish", () => {
             res.sendStatus(200);
