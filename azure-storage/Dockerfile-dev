@@ -1,11 +1,8 @@
-FROM node:14-alpine
-
-# npm 6 (bundled with Node 14) ignores package.json "overrides" and v3 lockfiles.
-RUN npm install -g npm@8
+FROM node:24-alpine
 
 WORKDIR /usr/src/app
 COPY package*.json ./
 
-CMD npm config set cache-min 9999999 && \
+CMD npm config set prefer-offline true && \
     npm install && \
     npm run start:dev
