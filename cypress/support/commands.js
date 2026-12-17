@@ -27,7 +27,7 @@
 Cypress.Commands.add('loadFixture',  (databaseName, fixtureName) => {
     cy.unloadFixture(databaseName, fixtureName);
 
-    const dbFixturesUrl = Cypress.config("dbFixturesUrl");    
+    const dbFixturesUrl = Cypress.expose("dbFixturesUrl");    
     cy.request("GET", dbFixturesUrl + "/load-fixture?db=" + databaseName + "&fix=" + fixtureName)
         .then(response => {
             expect(response.status).to.eql(200);
@@ -35,7 +35,7 @@ Cypress.Commands.add('loadFixture',  (databaseName, fixtureName) => {
 });
 
 Cypress.Commands.add('unloadFixture',  (databaseName, fixtureName) => {
-    const dbFixturesUrl = Cypress.config("dbFixturesUrl");    
+    const dbFixturesUrl = Cypress.expose("dbFixturesUrl");    
     cy.request("GET", dbFixturesUrl + "/unload-fixture?db=" + databaseName + "&fix=" + fixtureName)
         .then(response => {
             expect(response.status).to.eql(200);
@@ -43,7 +43,7 @@ Cypress.Commands.add('unloadFixture',  (databaseName, fixtureName) => {
 });
 
 Cypress.Commands.add('dropDatabase', databaseName => {
-    const dbFixturesUrl = Cypress.config("dbFixturesUrl");    
+    const dbFixturesUrl = Cypress.expose("dbFixturesUrl");    
     cy.request("GET", dbFixturesUrl + "/drop-database?db=" + databaseName)
         .then(response => {
             expect(response.status).to.eql(200);
@@ -51,7 +51,7 @@ Cypress.Commands.add('dropDatabase', databaseName => {
 });
 
 Cypress.Commands.add('dropCollection', (databaseName, collectionName) => {
-    const dbFixturesUrl = Cypress.config("dbFixturesUrl");    
+    const dbFixturesUrl = Cypress.expose("dbFixturesUrl");    
     cy.request("GET", dbFixturesUrl + "/drop-collection?db=" + databaseName + "&col=" + collectionName)
         .then(response => {
             expect(response.status).to.eql(200);
@@ -59,7 +59,7 @@ Cypress.Commands.add('dropCollection', (databaseName, collectionName) => {
 });
 
 Cypress.Commands.add('getCollection', (databaseName, collectionName) => {
-    const dbFixturesUrl = Cypress.config("dbFixturesUrl");    
+    const dbFixturesUrl = Cypress.expose("dbFixturesUrl");    
     cy.request("GET", dbFixturesUrl + "/get-collection?db=" + databaseName + "&col=" + collectionName)
         .then(response => {
             expect(response.status).to.eql(200);
