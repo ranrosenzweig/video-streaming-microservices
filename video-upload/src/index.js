@@ -10,7 +10,7 @@ if (!process.env.RABBIT) {
 const RABBIT = process.env.RABBIT;
 
 //
-//  Write a Node.js stream to a HTTP POST request.
+//  Write a Node.js stream to a HTTP POST request. Resolves only when the other end reports success.
 //
 function streamToHttpPost(inputStream, uploadHost, uploadRoute, headers) {
     return new Promise((resolve, reject) => { // Wrapthe stream in a promise so that we can wait for it to complete.
@@ -20,15 +20,28 @@ function streamToHttpPost(inputStream, uploadHost, uploadRoute, headers) {
                 path: uploadRoute,
                 method: 'POST',
                 headers: headers,
+            },
+            response => {
+                response.resume(); // The body isn't needed, but must be read to free the connection.
+                if (response.statusCode === 200) {
+                    resolve();
+                }
+                else {
+                    fail(new Error(`${uploadHost} responded with status ${response.statusCode}.`));
+                }
             }
         );
+
+        function fail(err) {
+            inputStream.unpipe(forwardRequest);
+            inputStream.resume(); // Read the rest of the upload, so that the sender gets to see our response.
+            forwardRequest.destroy();
+            reject(err);
+        }
         
-        inputStream.on("error", reject);
+        inputStream.on("error", fail);
         inputStream.pipe(forwardRequest)
-            .on("error", reject)
-            .on("end", resolve)
-            .on("finish", resolve)
-            .on("close", resolve);
+            .on("error", fail);
     });
 }
 
@@ -73,16 +86,17 @@ function setupHandlers(app, messageChannel) {
         const newHeaders = Object.assign({}, req.headers, { id: videoId });
         streamToHttpPost(req, `video-storage`, `/upload`, newHeaders)
             .then(() => {
-                res.sendStatus(200);
-            })
-            .then(() => {
                 // Broadcast message to the world.
                 broadcastVideoUploadedMessage(messageChannel, { id: videoId, name: fileName });
+            })
+            .then(() => {
+                res.sendStatus(200);
             })
             .catch(err => {
                 console.error(`Failed to capture uploaded file ${fileName}.`);
                 console.error(err);
                 console.error(err.stack);
+                res.sendStatus(500);
             });
     });
 }

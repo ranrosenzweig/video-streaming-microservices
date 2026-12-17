@@ -177,6 +177,16 @@ function setupHandlers(app) {
                 forwardResponse.pipe(res);
             }
         );
+
+        forwardRequest.on("error", err => {
+            console.error("Failed to forward upload.");
+            console.error(err);
+            req.unpipe(forwardRequest);
+            req.resume(); // Read the rest of the upload, so that the browser gets to see our response.
+            if (!res.headersSent) {
+                res.sendStatus(502);
+            }
+        });
         
         req.pipe(forwardRequest);
     });

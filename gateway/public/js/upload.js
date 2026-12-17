@@ -23,7 +23,11 @@ function uploadFile(file) {
                 "Content-Type": file.type,
             },
         })
-        .then(() => { 
+        .then(response => { 
+            if (!response.ok) {
+                throw new Error(`Upload failed with status ${response.status}.`);
+            }
+
             //
             // Display that the upload has completed.
             //
