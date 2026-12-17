@@ -10,10 +10,6 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "cypress": "^4.12.1"
-  },
-  "overrides": {
-    "tmp": "^0.2.6",
-    "@cypress/request": "^4.0.1"
+    "cypress": "^15.21.2"
   }
 }
