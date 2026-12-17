@@ -32,22 +32,30 @@ function connectDb() {
 //
 // Connect to the RabbitMQ server.
 //
-function connectRabbit() {
+function connectRabbit(setupChannel) {
 
     console.log(`Connecting to RabbitMQ server at ${RABBIT}.`);
 
-    return amqp.connect(RABBIT) // Connect to the RabbitMQ server.
-        .then(messagingConnection => {
+    return amqp.connect(RABBIT, {
+            timeout: 10000, // Give up on a connection attempt that gets no answer.
+            recovery: { // Reconnect whenever the connection is lost.
+                maxDelay: 5000,
+                setup: connection => connection.createChannel().then(setupChannel), // Runs on the first connection and every reconnection.
+            },
+        })
+        .then(connection => {
             console.log("Connected to RabbitMQ.");
 
-            return messagingConnection.createChannel(); // Create a RabbitMQ messaging channel.
+            connection.on("error", err => console.error("RabbitMQ connection error.", err)); // Without this listener an error ends the process.
+            connection.on("disconnect", () => console.error("Lost connection to RabbitMQ, reconnecting."));
+            connection.on("connect", () => console.log("Reconnected to RabbitMQ."));
         });
 }
 
 //
 // Setup event handlers.
 //
-function setupHandlers(app, db, messageChannel) {
+function setupHandlers(app, db) {
 
     const videosCollection = db.collection("videos");
 
@@ -66,6 +74,14 @@ function setupHandlers(app, db, messageChannel) {
                 res.sendStatus(500);
             });
     });
+}
+
+//
+// Start receiving "viewed" messages.
+//
+function consumeViewedMessages(messageChannel, db) {
+
+    const videosCollection = db.collection("videos");
 
     function consumeViewedMessage(msg) { // Handler for coming messages.
         console.log("Received a 'viewed' message");
@@ -76,20 +92,25 @@ function setupHandlers(app, db, messageChannel) {
             .then(() => {
                 console.log("Acknowledging message was handled.");
                 
-                messageChannel.ack(msg); // If there is no error, acknowledge the message.
+                try {
+                    messageChannel.ack(msg); // If there is no error, acknowledge the message.
+                }
+                catch (err) { // The connection was lost, so RabbitMQ will deliver the message again.
+                    console.error("Failed to acknowledge message.", err);
+                }
             });
     };
 
     return messageChannel.assertExchange("viewed", "fanout") // Assert that we have a "viewed" exchange.
         .then(() => {
-            return messageChannel.assertQueue("", {}); // Create an anonyous queue.
+            return messageChannel.assertQueue("history.viewed", {}); // A named queue keeps messages while this microservice is disconnected.
         })
         .then(response => {
             const queueName = response.queue;
             console.log(`Created queue ${queueName}, binding it to "viewed" exchange.`);
             return messageChannel.bindQueue(queueName, "viewed", "") // Bind the queue to the exchange.
                 .then(() => {
-                    return messageChannel.consume(queueName, consumeViewedMessage); // Start receiving messages from the anonymous queue.
+                    return messageChannel.consume(queueName, consumeViewedMessage); // Start receiving messages from the queue.
                 });
         });
 }
@@ -97,11 +118,11 @@ function setupHandlers(app, db, messageChannel) {
 //
 // Start the HTTP server.
 //
-function startHttpServer(db, messageChannel) {
+function startHttpServer(db) {
     return new Promise(resolve => { // Wrap in a promise so we can be notified when the server has started.
         const app = express();
         app.use(bodyParser.json()); // Enable JSON body for HTTP requests.
-        setupHandlers(app, db, messageChannel);
+        setupHandlers(app, db);
 
         const port = process.env.PORT && parseInt(process.env.PORT) || 3000;
         app.listen(port, () => {
@@ -116,9 +137,9 @@ function startHttpServer(db, messageChannel) {
 function main() {
     return connectDb()                                          // Connect to the database...
         .then(db => {                                           // then...
-            return connectRabbit()                              // connect to RabbitMQ...
-                .then(messageChannel => {                       // then...
-                    return startHttpServer(db, messageChannel); // start the HTTP server.
+            return connectRabbit(messageChannel => consumeViewedMessages(messageChannel, db)) // connect to RabbitMQ...
+                .then(() => {                                   // then...
+                    return startHttpServer(db);                 // start the HTTP server.
                 });
         });
 }

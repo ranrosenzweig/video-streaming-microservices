@@ -17,7 +17,7 @@
     "nodemon": "^3.0.3"
   },
   "dependencies": {
-    "amqplib": "^0.10.3",
+    "amqplib": "^2.4.4",
     "express": "^4.17.1",
     "mongodb": "^7.10.1",
     "wait-port": "^0.2.6"

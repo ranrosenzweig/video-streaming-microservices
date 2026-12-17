@@ -9,6 +9,8 @@ if (!process.env.RABBIT) {
 
 const RABBIT = process.env.RABBIT;
 
+let messageChannel; // The current RabbitMQ messaging channel, replaced each time we reconnect.
+
 //
 //  Write a Node.js stream to a HTTP POST request. Resolves only when the other end reports success.
 //
@@ -52,18 +54,38 @@ function connectRabbit() {
 
     console.log(`Connecting to RabbitMQ server at ${RABBIT}.`);
 
-    return amqp.connect(RABBIT) // Connect to the RabbitMQ server.
-        .then(messagingConnection => {
+    return amqp.connect(RABBIT, {
+            timeout: 10000, // Give up on a connection attempt that gets no answer.
+            recovery: { // Reconnect whenever the connection is lost.
+                maxDelay: 5000,
+                setup: setupChannel, // Runs on the first connection and every reconnection.
+            },
+        })
+        .then(connection => {
             console.log("Connected to RabbitMQ.");
 
-            return messagingConnection.createChannel(); // Create a RabbitMQ messaging channel.
+            connection.on("error", err => console.error("RabbitMQ connection error.", err)); // Without this listener an error ends the process.
+            connection.on("disconnect", () => console.error("Lost connection to RabbitMQ, reconnecting."));
+            connection.on("connect", () => console.log("Reconnected to RabbitMQ."));
         });
+}
+
+//
+// Create the channel used to publish messages. Also creates the metadata microservice's queue, so that a video
+// uploaded before that microservice has connected still gets listed.
+//
+async function setupChannel(connection) {
+    const channel = await connection.createChannel();
+    await channel.assertExchange("video-uploaded", "fanout");
+    await channel.assertQueue("metadata.video-uploaded", {});
+    await channel.bindQueue("metadata.video-uploaded", "video-uploaded", "");
+    messageChannel = channel;
 }
 
 //
 // Broadcast the "video-uploaded" message.
 //
-function broadcastVideoUploadedMessage(messageChannel, videoMetadata) {
+function broadcastVideoUploadedMessage(videoMetadata) {
     console.log(`Publishing message on "video-uploaded" exchange.`);
         
     const msg = { video: videoMetadata };
@@ -75,7 +97,7 @@ function broadcastVideoUploadedMessage(messageChannel, videoMetadata) {
 //
 // Setup event handlers.
 //
-function setupHandlers(app, messageChannel) {
+function setupHandlers(app) {
 
     //
     // Route for uploading videos.
@@ -87,7 +109,7 @@ function setupHandlers(app, messageChannel) {
         streamToHttpPost(req, `video-storage`, `/upload`, newHeaders)
             .then(() => {
                 // Broadcast message to the world.
-                broadcastVideoUploadedMessage(messageChannel, { id: videoId, name: fileName });
+                broadcastVideoUploadedMessage({ id: videoId, name: fileName });
             })
             .then(() => {
                 res.sendStatus(200);
@@ -104,10 +126,10 @@ function setupHandlers(app, messageChannel) {
 //
 // Start the HTTP server.
 //
-function startHttpServer(messageChannel) {
+function startHttpServer() {
     return new Promise(resolve => { // Wrap in a promise so we can be notified when the server has started.
         const app = express();
-        setupHandlers(app, messageChannel);
+        setupHandlers(app);
 
         const port = process.env.PORT && parseInt(process.env.PORT) || 3000;
         app.listen(port, () => {
@@ -121,8 +143,8 @@ function startHttpServer(messageChannel) {
 //
 function main() {
     return connectRabbit()                              // Connect to RabbitMQ...
-        .then(messageChannel => {                       // then...
-            return startHttpServer(messageChannel);     // start the HTTP server.
+        .then(() => {                                   // then...
+            return startHttpServer();                   // start the HTTP server.
         });
 }
 
