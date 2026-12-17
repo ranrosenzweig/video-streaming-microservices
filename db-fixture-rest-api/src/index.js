@@ -120,6 +120,14 @@ async function dropCollection(client, databaseName, collectionName) {
     }
 }
 
+//
+// Drop a database. Does nothing if it doesn't exist.
+//
+async function dropDatabase(client, databaseName) {
+    await client.db(databaseName).dropDatabase();
+    console.log("Dropped database: " + databaseName);
+}
+
 async function main() {
 
     const client = await connectDatabase();
@@ -203,7 +211,7 @@ async function main() {
             return;
         }
 
-        dropDatabase(client, databaseName, collectionName)
+        dropDatabase(client, databaseName)
             .then(() => {
                 res.sendStatus(200);
             })
