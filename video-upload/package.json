@@ -10,7 +10,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "amqplib": "^0.10.3",
+    "amqplib": "^2.4.4",
     "express": "^4.17.1",
     "wait-port": "^0.2.6"
   },

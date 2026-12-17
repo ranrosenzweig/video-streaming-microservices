@@ -8,6 +8,8 @@ if (!process.env.RABBIT) {
 
 const RABBIT = process.env.RABBIT;
 
+let messageChannel; // The current RabbitMQ messaging channel, replaced each time we reconnect.
+
 //
 // Connect to the RabbitMQ server.
 //
@@ -15,24 +17,35 @@ function connectRabbit() {
 
     console.log(`Connecting to RabbitMQ server at ${RABBIT}.`);
 
-    return amqp.connect(RABBIT) // Connect to the RabbitMQ server.
+    return amqp.connect(RABBIT, {
+            timeout: 10000, // Give up on a connection attempt that gets no answer.
+            recovery: { // Reconnect whenever the connection is lost.
+                maxDelay: 5000,
+                setup: setupChannel, // Runs on the first connection and every reconnection.
+            },
+        })
         .then(connection => {
             console.log("Connected to RabbitMQ.");
 
-            return connection.createChannel() // Create a RabbitMQ messaging channel.
-                .then(messageChannel => {
-                    return messageChannel.assertExchange("viewed", "fanout") // Assert that we have a "viewed" exchange.
-                        .then(() => {
-                            return messageChannel;
-                        });
-                });
+            connection.on("error", err => console.error("RabbitMQ connection error.", err)); // Without this listener an error ends the process.
+            connection.on("disconnect", () => console.error("Lost connection to RabbitMQ, reconnecting."));
+            connection.on("connect", () => console.log("Reconnected to RabbitMQ."));
         });
+}
+
+//
+// Create the channel used to publish messages.
+//
+async function setupChannel(connection) {
+    const channel = await connection.createChannel();
+    await channel.assertExchange("viewed", "fanout"); // Assert that we have a "viewed" exchange.
+    messageChannel = channel;
 }
 
 //
 // Broadcast the "viewed" message.
 //
-function broadcastViewedMessage(messageChannel, videoId) {
+function broadcastViewedMessage(videoId) {
     console.log(`Publishing message on "viewed" exchange.`);
         
     const msg = { video: { id: videoId } };
@@ -43,7 +56,7 @@ function broadcastViewedMessage(messageChannel, videoId) {
 //
 // Setup event handlers.
 //
-function setupHandlers(app, messageChannel) {
+function setupHandlers(app) {
     app.get("/video", (req, res) => { // Route for streaming video.
         const videoId = req.query.id;
 
@@ -62,17 +75,22 @@ function setupHandlers(app, messageChannel) {
         
         req.pipe(forwardRequest);
 
-        broadcastViewedMessage(messageChannel, videoId); // Send "viewed" message to indicate this video has been watched.
+        try {
+            broadcastViewedMessage(videoId); // Send "viewed" message to indicate this video has been watched.
+        }
+        catch (err) { // The video can still be watched when RabbitMQ is unavailable.
+            console.error(`Failed to publish "viewed" message for video ${videoId}.`, err);
+        }
     });
 }
 
 //
 // Start the HTTP server.
 //
-function startHttpServer(messageChannel) {
+function startHttpServer() {
     return new Promise(resolve => { // Wrap in a promise so we can be notified when the server has started.
         const app = express();
-        setupHandlers(app, messageChannel);
+        setupHandlers(app);
 
         const port = process.env.PORT && parseInt(process.env.PORT) || 3000;
         app.listen(port, () => {
@@ -86,8 +104,8 @@ function startHttpServer(messageChannel) {
 //
 function main() {
     return connectRabbit()                          // Connect to RabbitMQ...
-        .then(messageChannel => {                   // then...
-            return startHttpServer(messageChannel); // start the HTTP server.
+        .then(() => {                               // then...
+            return startHttpServer();               // start the HTTP server.
         });
 }
 

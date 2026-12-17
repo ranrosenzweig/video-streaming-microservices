@@ -22,15 +22,23 @@ function connectDb(dbHost, dbName) {
 //
 // Connect to the RabbitMQ server.
 //
-function connectRabbit(rabbitHost) {
+function connectRabbit(rabbitHost, setupChannel) {
 
     // console.log(`Connecting to RabbitMQ server at ${rabbitHost}.`);
 
-    return amqp.connect(rabbitHost) // Connect to the RabbitMQ server.
-        .then(messagingConnection => {
+    return amqp.connect(rabbitHost, {
+            timeout: 10000, // Give up on a connection attempt that gets no answer.
+            recovery: { // Reconnect whenever the connection is lost.
+                maxDelay: 5000,
+                setup: connection => connection.createChannel().then(setupChannel), // Runs on the first connection and every reconnection.
+            },
+        })
+        .then(connection => {
             // console.log("Connected to RabbitMQ.");
 
-            return messagingConnection.createChannel(); // Create a RabbitMQ messaging channel.
+            connection.on("error", err => console.error("RabbitMQ connection error.", err)); // Without this listener an error ends the process.
+            connection.on("disconnect", () => console.error("Lost connection to RabbitMQ, reconnecting."));
+            connection.on("connect", () => console.log("Reconnected to RabbitMQ."));
         });
 }
 
@@ -79,7 +87,17 @@ function setupHandlers(microservice) {
                 res.sendStatus(500);
             });
     });
-    
+
+	// Add other handlers here.
+}
+
+//
+// Start receiving "video-uploaded" messages.
+//
+function consumeVideoUploadedMessages(messageChannel, db) {
+
+    const videosCollection = db.collection("videos");
+
 	//
 	// Handler forcoming RabbitMQ messages.
 	//
@@ -93,25 +111,28 @@ function setupHandlers(microservice) {
             name: parsedMsg.video.name,
         };
         
-        return videosCollection.insertOne(videoMetadata) // Record the metadata for the video.
+        return videosCollection.replaceOne({ _id: videoMetadata._id }, videoMetadata, { upsert: true }) // Record the metadata for the video. Safe to repeat if the message is delivered again.
             .then(() => {
                 console.log("Acknowledging message was handled.");                
-                microservice.messageChannel.ack(msg); // If there is no error, acknowledge the message.
+                try {
+                    messageChannel.ack(msg); // If there is no error, acknowledge the message.
+                }
+                catch (err) { // The connection was lost, so RabbitMQ will deliver the message again.
+                    console.error("Failed to acknowledge message.", err);
+                }
             });
     };
 
-	// Add other handlers here.
-
-    return microservice.messageChannel.assertExchange("video-uploaded", "fanout") // Assert that we have a "video-uploaded" exchange.
+    return messageChannel.assertExchange("video-uploaded", "fanout") // Assert that we have a "video-uploaded" exchange.
         .then(() => {
-            return microservice.messageChannel.assertQueue("", {}); // Create an anonyous queue.
+            return messageChannel.assertQueue("metadata.video-uploaded", {}); // A named queue keeps messages while this microservice is disconnected.
         })
         .then(response => {
             const queueName = response.queue;
             console.log(`Created queue ${queueName}, binding it to "video-uploaded" exchange.`);
-            return microservice.messageChannel.bindQueue(queueName, "video-uploaded", "") // Bind the queue to the exchange.
+            return messageChannel.bindQueue(queueName, "video-uploaded", "") // Bind the queue to the exchange.
                 .then(() => {
-                    return microservice.messageChannel.consume(queueName, consumeVideoUploadedMessage); // Start receiving messages from the anonymous queue.
+                    return messageChannel.consume(queueName, consumeVideoUploadedMessage); // Start receiving messages from the queue.
                 });
         });
 }
@@ -119,13 +140,12 @@ function setupHandlers(microservice) {
 //
 // Starts the Express HTTP server.
 //
-function startHttpServer(dbConn, messageChannel) {
+function startHttpServer(dbConn) {
     return new Promise(resolve => { // Wrap in a promise so we can be notified when the server has started.
         const app = express();
         const microservice = { // Create an object to represent our microservice.
             app: app,
             db: dbConn.db,
-			messageChannel: messageChannel,
         };
 		app.use(bodyParser.json()); // Enable JSON body for HTTP requests.
         setupHandlers(microservice);
@@ -153,12 +173,9 @@ function startHttpServer(dbConn, messageChannel) {
 function startMicroservice(dbHost, dbName, rabbitHost) {
     return connectDb(dbHost, dbName)        	// Connect to the database...
         .then(dbConn => {                   	// then...
-			return connectRabbit(rabbitHost)    // connect to RabbitMQ...
-				.then(messageChannel => {		// then...
-            		return startHttpServer(		// start the HTTP server.
-						dbConn, 
-						messageChannel
-					);	
+			return connectRabbit(rabbitHost, messageChannel => consumeVideoUploadedMessages(messageChannel, dbConn.db)) // connect to RabbitMQ...
+				.then(() => {					// then...
+            		return startHttpServer(dbConn);	// start the HTTP server.
 				});
         });
 }

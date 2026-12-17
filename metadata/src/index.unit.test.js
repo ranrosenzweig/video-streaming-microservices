@@ -48,8 +48,8 @@ describe("metadata microservice", () => {
 
     jest.doMock("amqplib", () => { // Mock the amqplib (RabbitMQ) library.
         return { // Returns a mock version of the library.
-            connect: async () => { // Mock function to connect to RabbitMQ.
-                return { // Returns a mock "messaging connection".
+            connect: async (url, options) => { // Mock function to connect to RabbitMQ.
+                await options.recovery.setup({ // Passes a mock "messaging connection" to the setup function.
                     createChannel: async () => { // Mock function to create a messaging channel.
                         return { // Returns a mock "messaging channel".
                             assertExchange: async () => {},
@@ -62,7 +62,8 @@ describe("metadata microservice", () => {
                             consume: () => {},
                         };
                     },
-                };
+                });
+                return { on: () => {} }; // Returns a mock connection to attach event handlers to.
             },
         };
     });
